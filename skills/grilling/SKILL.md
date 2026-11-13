@@ -1,11 +1,11 @@
 ---
 name: grilling
-description: Grill the user through a dependency-ordered design tree, present the resolved plan for approval, then turn the approved plan into tickets. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
+description: Grill the user through a dependency-ordered design tree, present the resolved plan for approval, then write it as a sectioned implementation plan ready for the implement-plan skill. Use when the user wants to stress-test their thinking, or uses any 'grill' trigger phrases.
 ---
 
 # Grilling
 
-Interview the user until every relevant branch of the decision tree is resolved. The result is an approved plan and a set of tickets, not product-code changes.
+Interview the user until every relevant branch of the decision tree is resolved. The result is an approved implementation plan, split into sections that the `implement-plan` skill can execute, not product-code changes or tickets.
 
 ## Invariants
 
@@ -38,11 +38,11 @@ Checkpoint in this order:
 1. Persist new research, the design tree, and the current frontier before calling `ask` or presenting fallback questions.
 2. When answers return, persist the exact selected option or custom answer and the resulting settled decision before doing further research or recomputing the tree.
 3. Update the checkpoint after every later fact-finding result and every round of plan feedback.
-4. Re-read and reconcile the checkpoint immediately before drafting the final plan and before materializing tickets.
+4. Re-read and reconcile the checkpoint immediately before drafting the final plan and before the handoff.
 
 Use the same stable semantic ID for a decision-tree node, its `ask.id`, and its entry in `state.md`. If an answer changes, retain the prior answer as superseded, record the replacement, and reopen or invalidate every dependent node. Never silently delete decision history.
 
-If the user cancels a question round, record the session as paused before stopping. If the plan is dismissed, record it as dismissed. After ticket creation, record it as ticketed and include the final plan and ticket paths.
+If the user cancels a question round, record the session as paused before stopping. If the plan is dismissed, record it as dismissed. After plan approval, record it as planned and include the final plan path.
 
 ## 1. Map the design tree
 
@@ -75,29 +75,43 @@ Do not ask for a separate “shared understanding” confirmation. The final pla
 
 ## 4. Present the resolved plan
 
-Before drafting the plan, MUST re-read `state.md`, then read `skill://to-tickets`. It is hidden from automatic model matching, so the explicit read is required. Use the checkpoint as the source of truth for the resolved design and use the current `to-tickets` exploration, vertical-slice, blocking-edge, and final verify-and-fix rules to draft the ticket breakdown that appears in the plan.
+Before drafting the plan, MUST re-read `state.md` and use it as the source of truth for the resolved design. Explore the code the plan touches so file paths, contracts, and verify commands are real, not guessed.
 
-The plan must be self-contained and include:
+The plan is the input for the `implement-plan` skill, which splits it into slices, delegates each slice to a subagent that sees only that slice's text, then reviews and fixes. Write it so that handoff needs no re-planning. It must be self-contained and include:
 
-- the problem, desired outcome, and relevant current-state evidence;
-- every settled decision and constraint;
-- the implementation approach, scope, non-goals, risks, and verification;
-- a numbered ticket breakdown showing each title, blockers, and complete behavior delivered.
+- **Context:** the problem, desired outcome, and relevant current-state evidence with repository paths.
+- **Decisions:** every settled decision and constraint, with its rationale.
+- **Scope:** what is in, non-goals, and risks.
+- **Shared contracts:** the types, APIs, schemas, props, events, and naming that more than one section depends on, written out concretely. These are built first.
+- **Implementation sections:** numbered, each one a vertical slice that can be implemented and verified on its own. For every section give:
+  - a title and a one-sentence goal;
+  - `Depends on:` the section numbers that must land first, or `none`;
+  - `Files:` the files it owns (create or modify). No two sections that can run in parallel may own the same file;
+  - the complete behavior to deliver, including UI states (loading, empty, error) and flows where relevant;
+  - acceptance criteria phrased as checks someone can perform;
+  - the narrow verification for that section (specific tests, commands, or browser steps).
+- **Integration and verification:** the full verify commands (test, typecheck, lint, build) and the end-to-end flow to walk once all sections are done.
+
+Prefer a few substantial sections over many tiny ones; split only where file ownership or dependencies make parallel work possible. Each section must make sense to someone who has read only the shared context and that section.
 
 There must be no unresolved decision in the plan. If synthesis exposes one, return to `ask`, resolve it, and regenerate the plan.
 
-When the `plan` tool is available, MUST write the required self-contained HTML under `.work/plans/<slug>/` and call `plan`. Handle its result as follows:
+Write the plan as Markdown to `.work/plans/<slug>/plan.md`, using the grill name as the slug. When the `plan` tool is available, MUST also write the required self-contained HTML rendering of the same plan under `.work/plans/<slug>/` and call `plan`. Handle its result as follows:
 
-- **Feedback or reply:** record the feedback and its disposition in `state.md`, incorporate it, reopen the design tree if it introduces a decision, and present the revised plan again.
-- **Dismissal:** mark `state.md` dismissed and stop. Do not create tickets.
-- **Approval:** continue immediately to ticket creation below.
+- **Feedback or reply:** record the feedback and its disposition in `state.md`, incorporate it, reopen the design tree if it introduces a decision, update `plan.md`, and present the revised plan again.
+- **Dismissal:** mark `state.md` dismissed and stop.
+- **Approval:** continue to the handoff below.
 
 Only when `plan` is unavailable, present the same plan in chat and obtain explicit approval there. Use `ask` for that approval when it is available.
 
-## 5. Materialize the approved tickets
+## 5. Hand off the approved plan
 
-Plan approval also approves the exact ticket breakdown shown in that plan. Continue under the loaded `to-tickets` skill, treating its ticket-breakdown quiz and approval step as already complete. Do not ask for a second ticket approval.
+Re-read and reconcile `state.md` with `plan.md`, so the file on disk matches exactly what was approved. Mark the grilling session `planned` and record the plan path.
 
-Re-read and reconcile `state.md`, then follow the current `to-tickets` instructions to write the ticket files and return its implementation handoff. After writing them, mark the grilling session ticketed and record the final plan and ticket paths. If the plan tool's generic approval result says “Implement it now,” this workflow overrides that wording: create tickets only. Do not edit product code or invoke `implement-tickets`.
+If the plan tool's generic approval result says “Implement it now,” this workflow overrides that wording: do not edit product code and do not create tickets. End with a short summary of the sections and this handoff for the user to run:
 
-Stop after the `to-tickets` handoff prompt.
+```
+/implement-plan .work/plans/<slug>/plan.md
+```
+
+Stop after the handoff.

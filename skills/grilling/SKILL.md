@@ -14,6 +14,17 @@ Interview the user until every relevant branch of the decision tree is resolved.
 - **Dependencies determine order.** A question is ready only when every answer it depends on is settled.
 - **Every question carries a recommendation.** The user should be approving or redirecting an informed choice, never choosing from a blank slate.
 
+## Host tools
+
+This skill runs in two hosts. Detect which tools exist and use the matching row; never call a tool that is not available.
+
+| Purpose | Work App | Claude Code |
+| --- | --- | --- |
+| Ask a frontier of questions | `ask` | `AskUserQuestion` |
+| Present the plan for review | `plan` | Chat summary + `AskUserQuestion` approval |
+
+Below, "the question tool" means `ask` or `AskUserQuestion`, whichever is available. Fall back to numbered chat questions only when neither exists.
+
 ## Durable session state
 
 Every grill MUST keep recoverable state in the current project at `.work/grilling/<grill-name>/`. Derive a short, filesystem-safe semantic name from the subject. Reuse that name when resuming the same grill.
@@ -35,12 +46,12 @@ Keep `state.md` concise and self-contained; do not copy the conversation into it
 
 Checkpoint in this order:
 
-1. Persist new research, the design tree, and the current frontier before calling `ask` or presenting fallback questions.
+1. Persist new research, the design tree, and the current frontier before calling the question tool or presenting fallback questions.
 2. When answers return, persist the exact selected option or custom answer and the resulting settled decision before doing further research or recomputing the tree.
 3. Update the checkpoint after every later fact-finding result and every round of plan feedback.
 4. Re-read and reconcile the checkpoint immediately before drafting the final plan and before the handoff.
 
-Use the same stable semantic ID for a decision-tree node, its `ask.id`, and its entry in `state.md`. If an answer changes, retain the prior answer as superseded, record the replacement, and reopen or invalidate every dependent node. Never silently delete decision history.
+Use the same stable semantic ID for a decision-tree node, its `ask.id` (or `AskUserQuestion` header), and its entry in `state.md`. If an answer changes, retain the prior answer as superseded, record the replacement, and reopen or invalidate every dependent node. Never silently delete decision history.
 
 If the user cancels a question round, record the session as paused before stopping. If the plan is dismissed, record it as dismissed. After plan approval, record it as planned and include the final plan path.
 
@@ -52,7 +63,11 @@ Research factual prerequisites before computing the frontier. If research for on
 
 ## 2. Ask one frontier per round
 
-Before asking, checkpoint the complete current frontier and its recommendations in `state.md`. When the `ask` tool is available, MUST use it instead of printing a wall of questions in chat. Make one `ask` call containing every question on the current frontier. The Work App presents a multi-question call as a step-by-step wizard with a review screen.
+Before asking, checkpoint the complete current frontier and its recommendations in `state.md`. When a question tool is available, MUST use it instead of printing a wall of questions in chat.
+
+### Work App: `ask`
+
+Make one `ask` call containing every question on the current frontier. The Work App presents a multi-question call as a step-by-step wizard with a review screen.
 
 For every question:
 
@@ -63,9 +78,24 @@ For every question:
 - Set `multi: true` only when more than one option can validly apply.
 - Do not add a redundant “Other” option; the tool already permits a custom answer.
 
-A question whose answer depends on another open question does not belong in the same call. If the user cancels the tool, mark the checkpoint paused and stop without guessing or advancing the tree.
+### Claude Code: `AskUserQuestion`
 
-Only when `ask` is unavailable, fall back to numbered chat questions. Include the choices and a clearly labelled recommended answer for each question, then wait for all answers in that frontier.
+`AskUserQuestion` accepts at most 4 questions per call and 2–4 options per question. Ask the frontier in as few calls as possible: up to 4 questions per call, and when the frontier is larger, issue consecutive calls until it is exhausted before recomputing the tree.
+
+For every question:
+
+- Use a `header` of at most 12 characters that maps unambiguously to the node's stable ID in `state.md`.
+- State the decision and the relevant constraint or trade-off in `question`, ending with a question mark.
+- Offer 2–4 concrete options with concise consequences in each `description`. If a decision genuinely has more options, keep the strongest four; the user can still type a custom answer.
+- Put the recommended option first and append ` (Recommended)` to its `label`.
+- Set `multiSelect: true` only when more than one option can validly apply.
+- Do not add an “Other” option; the tool already provides one.
+
+### Both hosts
+
+A question whose answer depends on another open question does not belong in the same round. If the user cancels the tool, mark the checkpoint paused and stop without guessing or advancing the tree.
+
+Only when no question tool is available, fall back to numbered chat questions. Include the choices and a clearly labelled recommended answer for each question, then wait for all answers in that frontier.
 
 ## 3. Recompute the frontier
 
@@ -94,7 +124,7 @@ The plan is the input for the `implement-plan` skill, which splits it into slice
 
 Prefer a few substantial sections over many tiny ones; split only where file ownership or dependencies make parallel work possible. Each section must make sense to someone who has read only the shared context and that section.
 
-There must be no unresolved decision in the plan. If synthesis exposes one, return to `ask`, resolve it, and regenerate the plan.
+There must be no unresolved decision in the plan. If synthesis exposes one, return to the question tool, resolve it, and regenerate the plan.
 
 Write the plan as Markdown to `.work/plans/<slug>/plan.md`, using the grill name as the slug. When the `plan` tool is available, MUST also write the required self-contained HTML rendering of the same plan under `.work/plans/<slug>/` and call `plan`. Handle its result as follows:
 
@@ -102,7 +132,7 @@ Write the plan as Markdown to `.work/plans/<slug>/plan.md`, using the grill name
 - **Dismissal:** mark `state.md` dismissed and stop.
 - **Approval:** continue to the handoff below.
 
-Only when `plan` is unavailable, present the same plan in chat and obtain explicit approval there. Use `ask` for that approval when it is available.
+Only when `plan` is unavailable (e.g. in Claude Code), present the plan in chat: give the path to `plan.md`, then a concise outline of the decisions and the sections (title, goal, dependencies). Obtain explicit approval with the question tool, offering **Approve**, **Revise** (the user describes changes as the custom answer or in a follow-up message), and **Dismiss**. Handle the result exactly as the `plan` results above.
 
 ## 5. Hand off the approved plan
 

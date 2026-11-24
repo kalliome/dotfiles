@@ -3,23 +3,25 @@ name: grill-with-docs
 description: Grilling session that challenges your plan against the existing domain model, sharpens terminology, and updates documentation (CONTEXT.md, ADRs) inline as decisions crystallise. Use when user wants to stress-test a plan against their project's language and documented decisions.
 ---
 
-<what-to-do>
+# Grill with docs
 
-Interview me relentlessly about every aspect of this plan until we reach a shared understanding. Walk down each branch of the design tree, resolving dependencies between decisions one-by-one. For each question, provide your recommended answer.
+Read `skill://grilling` and run its process unchanged: durable state in
+`.work/grilling/<name>/state.md`, one frontier per `ask` round, every question
+with a recommendation, the final plan shown with `plan`, the `/implement-plan`
+handoff. This skill layers **domain awareness** on top: the questions are
+checked against the project's language and recorded decisions, and the docs are
+updated inline as answers land.
 
-Ask the questions one at a time, waiting for feedback on each question before continuing.
+Other skills (`improve-codebase-architecture`, `wayfinder`) use the
+[Domain rules](#domain-rules) below on their own; they apply wherever this
+skill is referenced for domain modeling.
 
-If a question can be answered by exploring the codebase, explore the codebase instead.
+## Domain rules
 
-</what-to-do>
+### Find the docs first
 
-<supporting-info>
-
-## Domain awareness
-
-During codebase exploration, also look for existing documentation:
-
-### File structure
+Before the first `ask` round, read the domain docs in the area under discussion
+and record their paths as evidence in `state.md`.
 
 Most repos have a single context:
 
@@ -33,7 +35,8 @@ Most repos have a single context:
 └── src/
 ```
 
-If a `CONTEXT-MAP.md` exists at the root, the repo has multiple contexts. The map points to where each one lives:
+If a `CONTEXT-MAP.md` exists at the root, the repo has multiple contexts. The
+map points to where each one lives:
 
 ```
 /
@@ -49,40 +52,60 @@ If a `CONTEXT-MAP.md` exists at the root, the repo has multiple contexts. The ma
 │       └── docs/adr/
 ```
 
-Create files lazily — only when you have something to write. If no `CONTEXT.md` exists, create one when the first term is resolved. If no `docs/adr/` exists, create it when the first ADR is needed.
+Create files lazily — only when you have something to write. No `CONTEXT.md`?
+Create one when the first term is resolved. No `docs/adr/`? Create it with the
+first ADR.
 
-## During the session
+ADRs are settled decisions. Do not re-litigate them; ask only when the plan
+genuinely conflicts with one, and say which ADR in the question.
 
-### Challenge against the glossary
+### Language questions are frontier questions
 
-When the user uses a term that conflicts with the existing language in `CONTEXT.md`, call it out immediately. "Your glossary defines 'cancellation' as X, but you seem to mean Y — which is it?"
+Terminology fights belong in the same `ask` rounds as design questions, with
+the same stable ids (`term-<word>`), options and recommendations — never a wall
+of chat questions:
 
-### Sharpen fuzzy language
+- **Glossary conflict.** The user uses a term that conflicts with `CONTEXT.md`:
+  `question`: "CONTEXT.md defines **cancellation** as X, but the plan uses it
+  for Y. Which is it?" Options: keep the glossary meaning (rename the new
+  concept), redefine the term, or introduce a new term.
+- **Fuzzy language.** A vague or overloaded term: propose the precise canonical
+  term as the recommended option ("**account**: Customer or User? They are
+  different things.").
+- **Code contradiction.** The user states how something works and the code
+  disagrees: put the evidence (path, behaviour) in the question ("The code
+  cancels whole Orders (`orders/cancel.go`), but the plan allows partial
+  cancellation. Which is right?").
 
-When the user uses vague or overloaded terms, propose a precise canonical term. "You're saying 'account' — do you mean the Customer or the User? Those are different things."
+### Stress-test with scenarios
 
-### Discuss concrete scenarios
-
-When domain relationships are being discussed, stress-test them with specific scenarios. Invent scenarios that probe edge cases and force the user to be precise about the boundaries between concepts.
-
-### Cross-reference with code
-
-When the user states how something works, check whether the code agrees. If you find a contradiction, surface it: "Your code cancels entire Orders, but you just said partial cancellation is possible — which is right?"
+When domain relationships are in play, invent concrete edge-case scenarios that
+force the boundaries between concepts. Put the scenario in the question text and
+the candidate outcomes in the options.
 
 ### Update CONTEXT.md inline
 
-When a term is resolved, update `CONTEXT.md` right there. Don't batch these up — capture them as they happen. Use the format in [CONTEXT-FORMAT.md](./CONTEXT-FORMAT.md).
+When an answer resolves a term, update `CONTEXT.md` right then — before the
+next round, not batched at the end — and note the edit in `state.md`. Use
+[CONTEXT-FORMAT.md](./CONTEXT-FORMAT.md).
 
-`CONTEXT.md` should be totally devoid of implementation details. Do not treat `CONTEXT.md` as a spec, a scratch pad, or a repository for implementation decisions. It is a glossary and nothing else.
+`CONTEXT.md` is a glossary and nothing else: no implementation details, no spec,
+no scratch notes. Implementation decisions go to `state.md` and the plan.
 
 ### Offer ADRs sparingly
 
-Only offer to create an ADR when all three are true:
+Offer an ADR only when all three are true:
 
-1. **Hard to reverse** — the cost of changing your mind later is meaningful
-2. **Surprising without context** — a future reader will wonder "why did they do it this way?"
-3. **The result of a real trade-off** — there were genuine alternatives and you picked one for specific reasons
+1. **Hard to reverse** — changing your mind later is costly.
+2. **Surprising without context** — a future reader will wonder why.
+3. **The result of a real trade-off** — genuine alternatives existed.
 
-If any of the three is missing, skip the ADR. Use the format in [ADR-FORMAT.md](./ADR-FORMAT.md).
+Offer it in the next `ask` round, not in chat: a question with id
+`adr-<slug>`, the one-paragraph ADR draft in `question`, options **Record it**
+(recommended), **Skip**. Write it on **Record it**, using
+[ADR-FORMAT.md](./ADR-FORMAT.md).
 
-</supporting-info>
+### In the plan
+
+The plan's **Decisions** section links every `CONTEXT.md` term and ADR the
+session created or changed, so `/implement-plan` slices use the same words.

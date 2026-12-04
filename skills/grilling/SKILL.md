@@ -126,7 +126,11 @@ Prefer a few substantial sections over many tiny ones; split only where file own
 
 There must be no unresolved decision in the plan. If synthesis exposes one, return to the question tool, resolve it, and regenerate the plan.
 
-Write the plan as Markdown to `.work/plans/<slug>/plan.md`, using the grill name as the slug. When the `plan` tool is available, MUST also write the required self-contained HTML rendering of the same plan under `.work/plans/<slug>/` and call `plan`. Handle its result as follows:
+Write the plan as Markdown to `.work/plans/<slug>/plan.md`, using the grill name as the slug.
+
+**Second opinion.** Once `plan.md` is written, and before writing the HTML rendering and calling `plan` (or presenting the plan in chat), spawn the `second-opinion` agent (task tool, `agent: "second-opinion"`) with the plan path and the goal. Apply findings you agree with; add a `## Second opinion` section to `plan.md` listing each finding as accepted (what changed) or rejected (one-line reason), and mirror that section in the HTML rendering. If a finding would change a settled user decision, return to step 2 and ask it with the question tool instead of deciding. If the agent is unavailable or fails, write "Second opinion: unavailable (<reason>)" in the plan and continue.
+
+When the `plan` tool is available, MUST also write the required self-contained HTML rendering of the same plan under `.work/plans/<slug>/` and call `plan`. Handle its result as follows:
 
 - **Feedback or reply:** record the feedback and its disposition in `state.md`, incorporate it, reopen the design tree if it introduces a decision, update `plan.md`, and present the revised plan again.
 - **Dismissal:** mark `state.md` dismissed and stop.

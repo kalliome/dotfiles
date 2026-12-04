@@ -39,10 +39,11 @@ You are the **orchestrator**. The plan in this conversation (or the plan file th
    - **P3** — weak microinteraction, confusing copy or flow, inconsistency with existing patterns, maintainability problem.
    - **P4** — nit or pure taste.
 3. Ask for findings anchored to `file:line`, most severe first, each with a concrete fix.
+4. In the same parallel batch, spawn one `second-opinion` agent (`agent: "second-opinion"`) over the same diff as step 1 (excluding pre-existing dirty files), with the plan and the same severity scale. If the agent is unavailable or fails, note "Second opinion: unavailable (<reason>)" for the report and continue.
 
 ## 3. Fix
 
-1. Fix every P0–P3 finding. Delegate fixes by area when there are many; keep file ownership disjoint.
+1. Fix every P0–P3 finding, including second-opinion findings. Delegate fixes by area when there are many; keep file ownership disjoint.
 2. Record P4 findings in the report only. Do not fix them.
 3. Re-run the full verify commands and re-walk the end-to-end flow in the browser. Never finish on a red build.
 4. Commit the fixes as focused commits.
@@ -51,5 +52,6 @@ You are the **orchestrator**. The plan in this conversation (or the plan file th
 
 - What was built, per slice, with commit shas.
 - Review: count per severity, what was fixed.
+- Second opinion: its findings listed separately, with what was fixed; or the "Second opinion: unavailable (<reason>)" note when it applies.
 - Open P4 items and any plan deviations.
 - Verify commands run and their final result.

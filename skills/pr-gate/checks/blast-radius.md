@@ -54,16 +54,16 @@ tools can read the database".
 
 ## Judge
 
-| class | meaning |
-| --- | --- |
-| `joint` | Existing feature, behaviour changes or can change. |
-| `joint-same` | Existing feature uses the changed code; behaviour is the same. |
-| `one-way` | A joint that a revert and redeploy does not undo: stored data format, sent emails, published API, webhook, route or CLI contract, deletes, payments, infrastructure. |
-| `shared` | A joint on code that three or more features use. Record the feature count. |
-| `unknown` | Users cannot be resolved. |
+| class | meaning | verdict |
+| --- | --- | --- |
+| `joint` | Existing feature, behaviour changes or can change. | pass |
+| `joint-same` | Existing feature uses the changed code; behaviour is the same. | pass |
+| `one-way` | A joint that a revert and redeploy does not undo: stored data format, sent emails, published API, webhook, route or CLI contract, deletes, payments, infrastructure. | decide |
+| `shared` | A joint on code that three or more features use. Record the feature count. | pass |
+| `unknown` | Users cannot be resolved. | decide |
 
 A joint can be both `one-way` and `shared`: use `one-way` and note the count
-in `evidence`. This check has no failures; `failures` stays empty.
+in `evidence`.
 
 Label (size), from the count of items that are not `joint-same`:
 
@@ -72,12 +72,28 @@ Label (size), from the count of items that are not `joint-same`:
 - `LARGE` — 7 or more, or at least one `one-way`, or at least one `shared`.
 - `NONE` — no items at all (the PR adds only new, isolated code).
 
+## Findings
+
+- Tag: `One-way`; `Unproven` for an `unknown` item.
+- One finding per effect that a revert does not undo. Merge items that
+  carry the same effect through different entry points (`Survey delete (app
+  and MCP)`).
+- `problem`: `<feature>: <before → after>` in plain words, then what a
+  revert does not undo (`The drafts stay deleted`, `The stored rows stay`,
+  `Open browser tabs call routes that are gone`).
+- `key`: `<class>:<feature>:<symbol or contract>`, with the names as the
+  code has them.
+
 ## Line
 
-- Count line: `<n> joints` plus, when not zero, `, <k> one-way`,
-  `, <s> shared`, `, <m> without behaviour change`.
-- Item `summary` (the list line): `<feature>  <symbol or contract>  <before
-  → after>`, one line, at most 100 characters, plain words, no file path.
-  Mark with `[one-way]` or `[shared by <n>]` at the end when it applies.
+- `line`: `<n> places` plus, when not zero, `, <s> shared`,
+  `, <m> without behaviour change`. `<n>` counts all items.
+- `list`: `Test: `, then the distinct features in item order, at most five,
+  joined with `, `, then `, and <n> more features`. Features that differ
+  only by a variant in brackets are one feature. Leave out a feature whose
+  items are all `joint-same`. Empty when there are no items.
+- Item `summary`: `<feature>  <symbol or contract>  <before → after>`, one
+  line, at most 100 characters, plain words, no file path. Mark with
+  `[one-way]` or `[shared by <n>]` at the end when it applies.
 - Order: `one-way` first, then `shared` by feature count, then `joint` by
-  number of users, then `joint-same`. The main agent prints the first five.
+  number of users, then `joint-same`.

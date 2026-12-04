@@ -46,14 +46,14 @@ For each operation answer four questions in `evidence`:
 4. **Old code** — does the code of the base branch still work after this
    operation ran, and does the new code work before it ran? (Deploy order.)
 
-| class | meaning | failure |
+| class | meaning | verdict |
 | --- | --- | --- |
-| `none` | New table, new nullable column without default work, new index on a new table. No rewrite, short lock, no data change, old code works. | no |
-| `low` | Safe by the answers above but not trivial: concurrent index, new column with a constant default on an engine that does not rewrite, additive enum value, new constraint as not-valid, drop of a function, trigger, view, type or index that nothing on the base commit uses. | no |
-| `medium` | Works, but can hurt: blocking index build, constraint validation scan, backfill in one transaction, anything on a table in the large-tables list that scans it. | yes |
-| `high` | Drop or rename of a table or column, type change, NOT NULL on an existing column without a safe path, delete or overwrite of data, anything old code breaks on, anything that is not reversible. | yes |
-| `invalid` | See the list in Enumerate, or the test run failed. | yes |
-| `unknown` | Cannot tell what the operation does (dynamic SQL, unresolved helper). | unknown |
+| `none` | New table, new nullable column without default work, new index on a new table. No rewrite, short lock, no data change, old code works. | pass |
+| `low` | Safe by the answers above but not trivial: concurrent index, new column with a constant default on an engine that does not rewrite, additive enum value, new constraint as not-valid, drop of a function, trigger, view, type or index that nothing on the base commit uses. | pass |
+| `medium` | Works, but can hurt: blocking index build, constraint validation scan, backfill in one transaction, anything on a table in the large-tables list that scans it. | decide |
+| `high` | Drop or rename of a table or column, type change, NOT NULL on an existing column without a safe path, delete or overwrite of data, anything old code breaks on, anything that is not reversible. | fix |
+| `invalid` | See the list in Enumerate, or the test run failed. | fix |
+| `unknown` | Cannot tell what the operation does (dynamic SQL, unresolved helper), or the test run that the rules below require did not run. | decide |
 
 Drop, rename, type change, NOT NULL without a default and backfill are never
 `none`. If you are between two classes, take the higher one.
@@ -69,8 +69,9 @@ Decide after the static read:
   the working directory, and the database host in the commands is local
   (`localhost`, `127.0.0.1`, a local socket or a local container).
 - If a condition is not true: do not run. The line says
-  `not executed (<reason>)`. The missing run is a gap — unless every item is
-  `none` or `low`.
+  `not executed (<reason>)`. Unless every item is `none` or `low`, the
+  missing run is a gap and one `unknown` item (`what`: `test run`, `where`:
+  the first migration file).
 
 Limits (not gaps): production state (which migrations are deployed, table
 sizes that the profile does not list) and objects that exist only in
@@ -95,10 +96,27 @@ A command that fails makes one `invalid` item with the error text as
 evidence (first lines only). A run that passes changes no class: it proves
 that the migrations apply, not that they are fast in production.
 
+## Findings
+
+- Tag: `Migration`.
+- One finding per operation or per `invalid` rule. Merge operations of the
+  same class on the same table.
+- `problem`: what the operation does in production, in words (`Index build
+  on reviews blocks writes for the length of the build`), or the rule that
+  makes it invalid (`add_import_drafts sorts before 5 migrations on master`).
+- `action` (`high`, `invalid`): the safe form (`Rebase, then give the
+  migration a new timestamp`, `Split into add column, backfill, NOT NULL`).
+- `key`: `<class>:<migration name without its version or timestamp>:<what>`.
+  `<what>` for an operation: verb and object (`drop column reviews.title`).
+  For an `invalid` rule: `changed-old`, `order`, `rollback`, `unsupported`,
+  `schema-mismatch` or `test-run`.
+
 ## Line
 
+The line says what the migrations do. Do not repeat a finding in it.
+
 - No items: `No migrations.`
-- Otherwise: `<n> file(s), executed|not executed (<reason>). <what>. <answers>.`
+- Otherwise: `<n> file|files, executed|not executed (<reason>). <what>. <answers>.`
   - `<what>`: one plain sentence per file for one or two files (`Adds nullable
     column reports.export_format`); for more, one sentence for the group and
     the highest class (`5 files: 3 new tables, 2 new indexes; highest risk low`).

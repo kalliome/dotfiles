@@ -1,6 +1,6 @@
 ---
 name: pr-gate
-description: Gate a PR with fixed checks and a very short verdict - tenancy (every query has the tenant key), migrations (valid, what they do, risk), blast radius (the joints with existing features), feature flags (what is hidden, what customers get). Each check lists every item first and judges each one; subagents do the checks and a second model examines every run. Use for "gate this PR", "pr-gate", "is this PR safe", "check tenancy/migrations/flags/blast radius of this PR". Not a code review - no style or quality comments.
+description: Gate a PR with fixed checks and one verdict - NOT READY, YOUR DECISION or GOOD TO GO - then the defects to fix and the decisions for the user. Checks - tenancy (every query has the tenant key), migrations (valid, what they do, risk), blast radius (the joints with existing features), feature flags (what is hidden, what customers get). Each check lists every item first and judges each one; subagents do the checks and a second model examines every run. Use for "gate this PR", "pr-gate", "is this PR safe", "is this PR good to go", "check tenancy/migrations/flags/blast radius of this PR". Not a code review - no style or quality comments.
 argument-hint: "[pr-number | branch]  (default: current branch)"
 ---
 
@@ -21,8 +21,9 @@ default branch.
 - You (the main agent) do not do a check yourself. Subagents do the checks.
   You resolve the change, load the profile, start the agents, verify the
   second opinion, and print the verdict.
-- **OK needs a complete list.** An item nobody could prove is UNKNOWN, never
-  OK. "Probably fine" does not exist.
+- **GOOD TO GO needs a complete list.** An item nobody could prove is a
+  decision for the user, never a pass. "Probably fine" does not exist.
+- Only the user accepts a finding. Never write `accepted.json` on your own.
 - Never touch a database other than the throwaway database described in
   `checks/migrations.md`.
 - Print the verdict in the exact format of step 5. Nothing before it except a
@@ -45,6 +46,8 @@ default branch.
   - `files.txt` — `git diff --name-status <base>..<head>`
   - `meta.md` — title, base and head commits, the base branch and its
     current tip commit, tree path, whether the tree is the working directory.
+  Leave `accepted.json` in that folder as it is. It holds what the user
+  accepted on an earlier run (step 6).
 - Empty diff: print `No changes against <base>.` and stop.
 
 ## 2. Load the project profile
@@ -59,8 +62,9 @@ from `git remote get-url origin`.
   `unknown` where the code does not say). Show the result to the user, ask
   them to confirm or correct it, save it, then continue with step 3.
 - A PR cannot change the profile. If a check finds that the profile is wrong
-  or incomplete (a new table, a new way to read flags), the check reports it
-  as a failure or a gap. Never edit the profile during a run.
+  or incomplete (a new table, a new way to read flags), the check judges by
+  what the code proves and reports the fact in `profile`. A missing profile
+  fact alone is never a finding. Never edit the profile during a run.
 
 ## 3. Run every check, in parallel
 
@@ -72,6 +76,7 @@ Give each subagent:
 - the check file path (it must read it and follow it exactly),
 - the profile path, and the paths of `diff.patch`, `files.txt`, `meta.md`,
 - the tree path to read code in,
+- the path of `.work/pr-gate/<slug>/accepted.json`, when the file exists,
 - the result contract below, and the output path
   `.work/pr-gate/<slug>/<check>.json`,
 - these rules:
@@ -87,6 +92,7 @@ Give each subagent:
     files that the check file excludes, state outside the repository
     (production data, other repositories) unless the check file says to
     record it, and facts the profile lacks (those go in `profile`).
+  - Every gap also has an `unknown` item at the same `path:line`.
   - Final message: the output path only. The result file is the answer.
 
 ### Result contract
@@ -97,33 +103,78 @@ Give each subagent:
   "kind": "gate",
   "items": [
     { "id": "q1", "where": "src/reports/query.ts:42", "what": "SELECT reports JOIN cards",
-      "class": "scoped", "evidence": "WHERE r.organization_id = $1, value from ctx.organizationId (auth.ts:18)",
-      "summary": "reports  read  scoped by organization_id", "introduced": true }
+      "class": "scoped", "verdict": "pass",
+      "evidence": "WHERE r.organization_id = $1, value from ctx.organizationId (auth.ts:18)",
+      "summary": "reports  read  scoped by organization_id", "introduced": true },
+    { "id": "q2", "where": "src/reports/share.ts:41", "what": "SELECT report_shares WHERE id = $1",
+      "class": "not-scoped", "verdict": "fix", "key": "not-scoped:report_shares:read:getShare",
+      "evidence": "filter is the id alone; the id comes from the route parameter (share.ts:30)",
+      "summary": "report_shares  read  by id alone", "introduced": true }
   ],
-  "counts": { "scoped": 8, "exempt": 1, "not-scoped": 0, "unknown": 0 },
-  "failures": ["<item id>", "..."],
+  "counts": { "scoped": 7, "exempt": 1, "not-scoped": 1, "unknown": 0 },
+  "findings": [
+    { "verdict": "fix", "tag": "Tenancy", "items": ["q2"], "old": false,
+      "where": "src/reports/share.ts:41",
+      "problem": "report_shares is read by id alone, without organization_id.",
+      "action": "Add organization_id from ctx to the filter." }
+  ],
   "gaps": ["src/reports/legacy.ts:210 raw SQL built in a loop, not resolved"],
   "profile": ["Trusted sources: add ctx.organizationId, set in auth.ts:18"],
-  "label": "MEDIUM",
-  "line": "9 queries: 8 scoped by organization_id, 1 exempt (plans)"
+  "line": "7 queries scoped by organization_id, 1 exempt (plans)"
 }
 ```
+
+Items:
 
 - `items` is the full inventory. Every item has a `where` the reader can open.
 - `class` is one of the classes the check file defines. `unknown` is always
   allowed.
-- `failures` lists the ids whose class the check file calls a failure.
-- `gaps` is empty only when the inventory is complete (see the gap rule
-  above).
-- `label` is for `kind: measure` checks only.
-- `line` follows the "Line" part of the check file. One line, at most 160
-  characters: counts and names, no explanations.
-- `summary` is the item in one line, at most 100 characters, in the form the
-  check file gives. The verdict prints it for failures, unknown items and
-  measure lists.
+- `verdict` comes from the Judge table of the check file:
+  - `pass` — nothing to do.
+  - `fix` — a defect. The PR is not safe to merge as it is.
+  - `decide` — can be the intent of the PR; only the user can say. Every
+    `unknown` item is `decide`.
+- `key` is on every item that is not `pass`. It names the thing, in the form
+  the check file gives, without line numbers and item ids, so that the next
+  run makes the same key for the same thing. When `accepted.json` has an
+  entry for the same thing, use the key of that entry.
+- `accepted: true` is on an item when `accepted.json` has its `key`; leave
+  the field out in all other cases. An accepted item keeps its class and
+  verdict and is in no finding.
 - `introduced` is `true` when the diff adds or changes the item, `false`
   when the item is the same on the base commit and is in the inventory only
   because changed code reaches it.
+- `summary` is the item in one line, at most 100 characters, in the form the
+  check file gives.
+
+Findings — what the verdict prints. The user reads only these, so write
+them for a reader who did not see the code:
+
+- One finding per distinct problem, made from the `fix` and `decide` items
+  that are not accepted. Merge items as the "Findings" part of the check
+  file says (11 routes of one feature without a flag are one finding, with
+  the count in `problem`). Never merge items that have a different `verdict`
+  or a different `introduced`.
+- `tag`: from the check file, at most 10 characters.
+- `problem`: one or two short sentences, at most 150 characters, plain
+  words. Names of tables, routes and features, no class names. For a `fix`:
+  what is wrong. For a `decide`: what happens on deploy that the user must
+  confirm. For an `unknown` item: what the check could not prove.
+- `action`: `fix` only. One imperative sentence: the smallest change that
+  removes the problem.
+- `where`: the `where` of the first item.
+- `old`: `true` when every item has `introduced: false`. A finding from an
+  `unknown` item is never old, whatever its `introduced`: the missing proof
+  belongs to this run.
+
+The rest:
+
+- `gaps` is empty only when the inventory is complete (see the gap rule
+  above).
+- A `kind: measure` result also has `label` and `list`, as the check file
+  says (`"label": "MEDIUM", "list": "Test: Report page, Share links"`).
+- `line` follows the "Line" part of the check file. One line, at most 160
+  characters: counts and names. It never repeats a finding.
 - `profile` lists facts the profile lacks or has wrong, each with a
   `path:line` as proof. Empty when the profile was sufficient.
 
@@ -148,7 +199,9 @@ are not differences.
 Then verify each difference yourself by reading the code at `where`:
 
 - Correct: add or change the item in the result (mark it
-  `"source": "second-opinion"`), then recompute counts, failures and line.
+  `"source": "second-opinion"`), then recompute counts, findings and line.
+  Write the finding of a new or changed item yourself, by the "Findings"
+  part of the check file.
 - Wrong, a duplicate of an item in the list, or outside the limits of the
   check: drop it.
 - Cannot settle it: add the item as `unknown`.
@@ -161,59 +214,96 @@ If the agent is unavailable or fails, the last verdict line is
 
 ## 5. Verdict
 
-One rule for every `kind: gate` check:
+The verdict answers one question first: can this PR merge? A finding is
+**open** when its `old` is false. One state for the whole run:
 
-- **CHECK** — at least one failure. The line also shows the unknown count.
-- **UNKNOWN** — no failure, but at least one `unknown` item or one gap.
-- **OK** — complete inventory, no failure.
+- **NOT READY** — at least one open `fix` finding.
+- **YOUR DECISION** — no open `fix` finding, at least one open `decide`
+  finding.
+- **GOOD TO GO** — no open finding.
 
-A `kind: measure` check always shows its `label`. Its unknown items and gaps
-show as lines under its list, and its count line ends with `, <u> unknown`.
+Old findings, profile facts and accepted items never change the state.
 
 Print one fenced code block, exactly this shape:
 
 ```
 PR #482 "Export reports as CSV"
-1 OK · 2 CHECK · 0 UNKNOWN · blast radius MEDIUM
+NOT READY: 1 to fix, 2 for your decision
 
-CHECK    Feature flags  On deploy: 1 new route open. No flags.
-         src/routes/reports.ts:88  route /reports/export  no gate; all customers get it on deploy
-OK       Migrations     1 file, executed. Adds nullable column reports.export_format.
-                        No rewrite, short lock, no data change, old code works.
-CHECK    Tenancy        9 queries: 1 not scoped (before this PR), 7 scoped by organization_id, 1 exempt (plans)
-         src/reports/share.ts:41  report_shares  read  by id only [before this PR]
+FIX
+1. Tenancy  report_shares is read by id alone, without organization_id.
+            Do: Add organization_id from ctx to the filter.
+            src/reports/share.ts:41
 
-Blast radius: MEDIUM, 3 joints
-1. Report page          buildReportQuery()  now also returns archived cards
-2. Share links          buildReportQuery()  same change
-3. MCP get_report_data  reportToDTO()       new field exportFormat (additive)
+YOUR DECISION (say "accept 2" if it is the intent)
+2. No flag  Route /reports/export goes live for all customers on deploy.
+3. One-way  Share links: stored report JSON gets the field exportFormat.
+            The field stays after a revert.
 
-Second opinion: agrees. 0 items added, 0 changed.
+PASSED
+Feature flags  1 change to existing surfaces open on deploy.
+Migrations     1 file, executed. Adds nullable column reports.export_format.
+               No rewrite, short lock, no data change, old code works.
+Tenancy        7 queries scoped by organization_id, 1 exempt (plans)
+
+Blast radius MEDIUM: 3 places
+Test: Report page, Share links, MCP get_report_data
+
+Not counted: 1 old problem ("show old"), 2 profile facts ("update profile"), 1 accepted item.
+Second opinion agrees.
 ```
 
-- Header: title line, then the counts of gate checks and each measure label.
+- Line 1: `PR #<N> "<title>"`, or `Branch "<branch name>"` for a branch run.
+  Line 2: the state, in one of these forms:
+  - `NOT READY: <f> to fix, <d> for your decision` (leave out a zero part),
+  - `YOUR DECISION: <d> items`,
+  - `GOOD TO GO: no open items in <n> checks`.
   Add `Uncommitted changes are not covered.` as a third line when that is true.
-- One row per gate check, in file-name order, wrapped at about 80 columns.
-  Pad the status to 9 characters and the check name to the longest name.
-- Under a CHECK or UNKNOWN row: one line per failure, unknown item or gap:
-  `<where>  <summary>`. Add `[before this PR]` when `introduced` is false.
-  When every line of a check has the same file, print the path once and then
-  `:<line>  <summary>`. Maximum five per check, failures first, items that
-  the PR introduced before the others, then `and <n> more`.
-- An OK row has no detail lines.
-- Each measure check gets its own block: `<Name>: <LABEL>, <line>` and the
-  numbered `summary` of its items in the order the check file gives,
-  maximum five, then `and <n> more`.
-- Last line: `Second opinion: agrees. 0 items added, 0 changed.` or
-  `Second opinion: <a> items added, <c> changed (<check names>).`
-- If any result has `profile` entries, add one line after the second
-  opinion line: `Profile: <n> facts to add or correct. Say "update profile".`
+- `FIX`, then `YOUR DECISION`: the open findings of all checks. Leave out a
+  section that has no finding. One number sequence through both sections.
+  Order in a section: check file-name order, then the order in the result
+  file. Print every open finding; there is no maximum.
+- A finding: `<n>. <tag>  <problem>`, wrapped at about 80 columns. Pad the
+  number and the tag so that every problem text in the block starts in the
+  same column. A `FIX` finding adds `Do: <action>` and the `where`, with
+  ` and <k> more` when the finding has more than one item. Never wrap a
+  `where`. A `YOUR DECISION` finding has no `where` line.
+- The `YOUR DECISION` heading names the first number of its section.
+- `PASSED`: one row per gate check, in file-name order: the check name (the
+  title of the check file) padded to the longest name, then its `line`.
+  Leave out a check whose `line` is empty.
+- Each measure check gets its own block: `<Name> <LABEL>: <line>`, then its
+  `list`.
+- `Not counted:` with the parts that are not zero: `<o> old problems ("show
+  old")`, `<p> profile facts ("update profile")`, `<a> accepted items`.
+  `<o>` counts the findings with `old: true`, `<p>` the `profile` entries
+  of all results, `<a>` the items with `accepted: true`. Leave out the line
+  when all parts are zero.
+- Last line: `Second opinion agrees.` when you added and changed nothing,
+  or `Second opinion added <a> items, changed <c>.` (the items you added,
+  and the items of which you changed a field).
 - No text outside the block.
+
+After the print, write the numbered findings to
+`.work/pr-gate/<slug>/verdict.json`: `n`, `check` and the finding object
+with its `items`.
 
 ## 6. Follow-up requests
 
 Only when the user asks, after the verdict:
 
+- "accept <n>", with or without a reason: the user confirms finding `<n>`
+  of `verdict.json`. Any open finding can be accepted, also a `FIX`. For each
+  item of the finding, add `{ "key", "check", "problem", "reason", "head" }`
+  to `.work/pr-gate/<slug>/accepted.json` (`head` = the head commit of the
+  run). Set `accepted` on the items, remove the finding from the result
+  file, and print the verdict again from the result files. No new run.
+- "show accepted": print the entries of `accepted.json`. Remove an entry
+  only when the user asks.
+- "show old": print the findings with `old: true` in the shape of `FIX`
+  findings.
+- "why <n>": show the evidence of each item of finding `<n>` and the code at
+  its `where`.
 - "show all", "details <check>": print the full inventory of that check from
   its result file as a table (`where`, `what`, `class`, `evidence`).
 - "map it": read `skill://work-codemap` and open a code map built from the
@@ -221,7 +311,6 @@ Only when the user asks, after the verdict:
   symbol node per joint (`change: modified`, bucket `one-way` or
   `side-effect`), `calls` edges from the feature's callers. Only the joints;
   no new isolated code.
-- "why <item>": show the evidence of that item and the code at its `where`.
 - "update profile": show the `profile` entries of all results as a proposed
   change to the profile file. Apply it only after the user confirms.
 
@@ -231,9 +320,12 @@ Add `<skill>/checks/<name>.md`. No change to this file. The file has:
 
 - a first line `Kind: gate` or `Kind: measure`,
 - **Enumerate** — what the items are and how to find all of them,
-- **Judge** — the classes for one item, and which classes are failures,
-- **Line** — the exact one-line output (and, for a measure, the label rule and
-  the list line).
+- **Judge** — the classes for one item and the `verdict` of each class:
+  `pass`, `decide` (can be the intent; the user confirms) or `fix` (a defect),
+- **Findings** — the tag, which items to merge, and the form of `problem`,
+  `action` and `key`,
+- **Line** — the exact `line` that says what passed (and, for a measure, the
+  label rule and the `list` line).
 
 If a check needs a project fact, add a section to `profiles/_template.md` and
 to each existing profile.
